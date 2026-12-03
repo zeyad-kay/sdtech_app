@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,14 +32,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import com.example.sdtech_android_native.pairing.PairingInfo
 import com.example.sdtech_android_native.pairing.WifiConnectionState
 import com.example.sdtech_android_native.session.AppSessionService
 import com.example.sdtech_android_native.ui.screens.QrScanScreen
 import com.example.sdtech_android_native.ui.screens.StreamingScreen
-import com.example.sdtech_android_native.ui.components.ConnectionStatusIndicator
 import com.example.sdtech_android_native.ui.theme.SdtechAndroidNativeTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -169,16 +166,10 @@ fun MainNavigationScreen(
     val context = LocalContext.current
     val textureView = remember { TextureView(context) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        StreamingScreen(pairing = pairing, service = service, textureView = textureView)
-
-        ConnectionStatusIndicator(
-            state = connectionState,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .zIndex(2f)
-                .statusBarsPadding()
-                .padding(top = 12.dp, end = 16.dp),
-        )
-    }
+    StreamingScreen(
+        pairing = pairing,
+        connectionState = connectionState,
+        service = service,
+        textureView = textureView,
+    )
 }

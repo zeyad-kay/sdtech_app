@@ -2,6 +2,18 @@ package com.example.sdtech_android_native.ui.screens
 
 import android.view.TextureView
 import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +26,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +45,7 @@ import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,12 +68,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.sdtech_android_native.pairing.PairingInfo
+import com.example.sdtech_android_native.pairing.WifiConnectionState
+import com.example.sdtech_android_native.ui.components.ConnectionStatusIndicator
 import com.example.sdtech_android_native.session.AppSessionService
 import com.example.sdtech_android_native.session.StopOutcome
 import com.example.sdtech_android_native.ui.theme.DeepPurple
 import com.example.sdtech_android_native.ui.theme.Red900
 import com.example.sdtech_android_native.ui.theme.RedAccent
 import kotlinx.coroutines.launch
+
+private const val STOP_HOLD_MS = 1000
 
 /**
  * The app's one screen after pairing. Idle, it shows a play button that asks
@@ -72,7 +91,12 @@ import kotlinx.coroutines.launch
  * this screen until they are.
  */
 @Composable
-fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureView: TextureView) {
+fun StreamingScreen(
+    pairing: PairingInfo,
+    connectionState: WifiConnectionState,
+    service: AppSessionService,
+    textureView: TextureView,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // A session, not just the mic and camera running: only a session has an
@@ -163,14 +187,6 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             }
 
-            // Lines up with the connection indicator MainActivity draws top-right.
-            StatusBadge(
-                paused = isPaused,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(top = 12.dp, start = 16.dp),
-            )
 
             Row(
                 modifier = Modifier
@@ -180,31 +196,42 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ControlButton(
+                ToggleIcon(
                     icon = if (isAudioMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
                     description = if (isAudioMuted) "Unmute audio" else "Mute audio",
                     off = isAudioMuted,
                     onClick = { service.setAudioPaused(!isAudioMuted) },
                 )
-                ControlButton(
+                FloatingActionButton(
+                    onClick = {
+                        service.setAudioPaused(!isPaused)
+                        service.setVideoPaused(!isPaused)
+                    },
+                    containerColor = DeepPurple,
+                ) {
+                    Icon(
+                        imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                        contentDescription = if (isPaused) "Resume audio and video" else "Pause audio and video",
+                        tint = Color.White,
+                    )
+                }
+                ToggleIcon(
                     icon = if (isVideoBlanked) Icons.Filled.VideocamOff else Icons.Filled.Videocam,
                     description = if (isVideoBlanked) "Resume video" else "Pause video",
                     off = isVideoBlanked,
                     onClick = { service.setVideoPaused(!isVideoBlanked) },
                 )
-                ControlButton(
-                    icon = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                    description = if (isPaused) "Resume audio and video" else "Pause audio and video",
-                    off = false,
-                    onClick = {
-                        service.setAudioPaused(!isPaused)
-                        service.setVideoPaused(!isPaused)
-                    },
-                )
-                FloatingActionButton(onClick = { stopStreaming() }, containerColor = RedAccent) {
-                    Icon(Icons.Filled.Stop, contentDescription = "Stop streaming", tint = Color.White)
-                }
             }
+
+            // Stop sits on its own, away from pause, and needs a hold — it
+            // ends the server session, which can't be undone.
+            HoldToStopButton(
+                onStop = { stopStreaming() },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 24.dp),
+            )
         } else {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -246,14 +273,93 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
                 }
             }
         }
+
+        // The REC badge and the WiFi indicator share one row, centered on
+        // the same line; its minimum height keeps the indicator from moving
+        // when the badge appears.
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                .heightIn(min = 36.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (isStreaming) StatusBadge(paused = isPaused)
+            Spacer(modifier = Modifier.weight(1f))
+            ConnectionStatusIndicator(state = connectionState)
+        }
     }
 }
 
-/** A session control: purple while what it controls is live, gray while it's paused. */
+/**
+ * The stop button: it only fires after being held for [STOP_HOLD_MS], with a
+ * ring filling around it meanwhile, so a stray tap can't end the session. A
+ * tap or an early release shows a "Hold to stop" hint instead.
+ */
 @Composable
-private fun ControlButton(icon: ImageVector, description: String, off: Boolean, onClick: () -> Unit) {
-    FloatingActionButton(onClick = onClick, containerColor = if (off) Color.DarkGray else DeepPurple) {
-        Icon(icon, contentDescription = description, tint = Color.White)
+private fun HoldToStopButton(onStop: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val progress = remember { Animatable(0f) }
+    val currentOnStop by rememberUpdatedState(onStop)
+
+    Box(
+        modifier = modifier
+            .size(56.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(RedAccent)
+            .semantics {
+                contentDescription = "Stop streaming"
+                onLongClick(label = "Stop streaming") { currentOnStop(); true }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        val hold = scope.launch {
+                            progress.animateTo(1f, tween(STOP_HOLD_MS, easing = LinearEasing))
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            currentOnStop()
+                        }
+                        tryAwaitRelease()
+                        if (hold.isActive) {
+                            hold.cancel()
+                            Toast.makeText(context, "Hold to stop", Toast.LENGTH_SHORT).show()
+                            scope.launch { progress.animateTo(0f, tween(150)) }
+                        } else {
+                            progress.snapTo(0f)
+                        }
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(
+            progress = { progress.value },
+            modifier = Modifier.size(44.dp),
+            color = Color.White,
+            strokeWidth = 3.dp,
+            trackColor = Color.Transparent,
+        )
+        Icon(Icons.Filled.Stop, contentDescription = null, tint = Color.White)
+    }
+}
+
+/**
+ * A bare icon, styled like the WiFi indicator, that toggles the mic or the
+ * camera: white while live, red (with its "off" icon) while paused.
+ */
+@Composable
+private fun ToggleIcon(icon: ImageVector, description: String, off: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = if (off) RedAccent else Color.White,
+            modifier = Modifier.size(24.dp),
+        )
     }
 }
 
