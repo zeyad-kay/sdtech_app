@@ -1,26 +1,32 @@
 package com.example.sdtech_android_native.ui.screens
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.view.TextureView
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -34,21 +40,37 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.sdtech_android_native.pairing.PairingInfo
-import com.example.sdtech_android_native.pairing.ServerSession
 import com.example.sdtech_android_native.session.AppSessionService
 import com.example.sdtech_android_native.session.StopOutcome
 import com.example.sdtech_android_native.ui.theme.DeepPurple
+import com.example.sdtech_android_native.ui.theme.DeepPurple400
+import com.example.sdtech_android_native.ui.theme.Red
+import com.example.sdtech_android_native.ui.theme.Red900
 import com.example.sdtech_android_native.ui.theme.RedAccent
 import kotlinx.coroutines.launch
 
-/** Shown after pairing: a play button that requests a session from the paired device, then — only once it confirms `ok: true` — kicks off local audio/video capture and the upload to the server. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * The app's one screen after pairing. Idle, it shows a play button that asks
+ * the paired device for a session and, once it's granted, starts the
+ * mic, camera and upload. During a session it shows the camera preview and
+ * the controls: mute the mic, pause the video, pause both, and stop.
+ * "Paused" audio/video keeps recording but uploads silence/black frames (see
+ * [AppSessionService.setAudioPaused]), so the stream has no gaps.
+ *
+ * Camera and mic permissions are already granted: MainActivity doesn't show
+ * this screen until they are.
+ */
 @Composable
 fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureView: TextureView) {
     val context = LocalContext.current
@@ -59,64 +81,29 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
     val lastStopOutcome by service.lastStopOutcome.collectAsState()
     val isAudioMuted by service.isAudioMuted.collectAsState()
     val isVideoBlanked by service.isVideoBlanked.collectAsState()
-    // Paused here means both are; pressing pause while only one is (paused
-    // from its own tab) pauses the other too.
+    val isCameraStarting by service.isVideoStarting.collectAsState()
+    // Paused here means both are; pressing pause while only one is pauses the other too.
     val isPaused = isAudioMuted && isVideoBlanked
 
     var isRequestingSession by remember { mutableStateOf(false) }
     var isDraining by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    // Held between the session approval and whichever permission grant comes last.
-    var pendingSession by remember { mutableStateOf<ServerSession?>(null) }
-
-    val audioPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            service.startAudioCapturing()
-            pendingSession?.let { service.startUpload(it) }
-        }
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted -> if (granted) textureView.surfaceTexture?.let { service.startVideoCapturing(it) } }
-
-    fun beginCapturing(session: ServerSession) {
-        val hasAudioPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasCameraPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA,
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (hasAudioPermission) {
-            service.startAudioCapturing()
-            service.startUpload(session)
-        } else {
-            pendingSession = session
-            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
-
-        if (hasCameraPermission) {
-            textureView.surfaceTexture?.let { service.startVideoCapturing(it) }
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
 
     fun startStreaming() {
         errorMessage = null
         isRequestingSession = true
         scope.launch {
-            val result = service.requestStartSession()
+            val session = service.requestStartSession()
             isRequestingSession = false
-            if (result == null) {
-                errorMessage = "Could not start session — the device didn't accept the request."
-            } else {
-                beginCapturing(result)
+            when {
+                session == null ->
+                    errorMessage = "Could not start session — the device didn't accept the request."
+                !service.startAudioCapturing() ->
+                    errorMessage = "Could not start the microphone."
+                else -> {
+                    service.startUpload(session)
+                    textureView.surfaceTexture?.let { service.startVideoCapturing(it) }
+                }
             }
         }
     }
@@ -143,85 +130,155 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
         )
     }
 
-    fun setPaused(paused: Boolean) {
-        service.setAudioPaused(paused)
-        service.setVideoPaused(paused)
-    }
-
     Scaffold { paddingValues ->
         Column(
-            modifier = Modifier.padding(paddingValues).fillMaxSize().padding(24.dp),
+            modifier = Modifier.padding(paddingValues).fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
         ) {
-            when {
-                isRequestingSession || isDraining -> FloatingActionButton(
-                    onClick = {},
-                    containerColor = DeepPurple,
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(start = 12.dp, end = 12.dp, top = 48.dp, bottom = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                // The preview is always laid out — the TextureView needs its
+                // surface ready for when a session starts the camera — but
+                // only visible during a session.
+                Box(
+                    modifier = Modifier
+                        .aspectRatio(9f / 16f)
+                        .fillMaxSize()
+                        .alpha(if (isStreaming) 1f else 0f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.Black)
+                        .border(
+                            width = if (isStreaming && !isVideoBlanked) 3.dp else 1.5.dp,
+                            color = if (isStreaming && !isVideoBlanked) Red else DeepPurple400,
+                            shape = RoundedCornerShape(16.dp),
+                        ),
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
-                }
+                    AndroidView(modifier = Modifier.fillMaxSize(), factory = { textureView })
 
-                isStreaming -> Row(horizontalArrangement = Arrangement.Center) {
-                    FloatingActionButton(
-                        onClick = { setPaused(!isPaused) },
-                        containerColor = DeepPurple,
-                    ) {
-                        Icon(
-                            imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                            contentDescription = if (isPaused) "Resume audio and video" else "Pause audio and video",
-                            tint = Color.White,
-                        )
+                    if (isCameraStarting) {
+                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                     }
-                    Spacer(modifier = Modifier.width(24.dp))
-                    FloatingActionButton(
-                        onClick = { stopStreaming() },
-                        containerColor = RedAccent,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Stop,
-                            contentDescription = "Stop streaming",
-                            tint = Color.White,
-                        )
-                    }
-                }
 
-                else -> FloatingActionButton(
-                    onClick = { startStreaming() },
-                    containerColor = DeepPurple,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = "Start streaming",
-                        tint = Color.White,
+                    StatusBadge(
+                        paused = isPaused,
+                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
                     )
                 }
+
+                if (!isStreaming) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(24.dp),
+                    ) {
+                        if (isRequestingSession || isDraining) {
+                            FloatingActionButton(onClick = {}, containerColor = DeepPurple) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                )
+                            }
+                        } else {
+                            FloatingActionButton(onClick = { startStreaming() }, containerColor = DeepPurple) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = "Start streaming", tint = Color.White)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        when {
+                            isDraining -> Text(
+                                text = "Finishing upload to the server — don't close the app.",
+                                color = DeepPurple,
+                                textAlign = TextAlign.Center,
+                            )
+
+                            errorMessage != null -> Text(
+                                text = errorMessage!!,
+                                color = RedAccent,
+                                textAlign = TextAlign.Center,
+                            )
+
+                            lastStopOutcome != null -> StopOutcomeText(lastStopOutcome!!)
+                        }
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            when {
-                isDraining -> Text(
-                    text = "Finishing upload to the server — don't close the app.",
-                    color = DeepPurple,
-                    textAlign = TextAlign.Center,
-                )
-
-                isStreaming -> Text(
-                    text = if (isPaused) "Audio and video paused." else "Streaming audio and video.",
-                    color = DeepPurple,
-                    textAlign = TextAlign.Center,
-                )
-
-                errorMessage != null -> Text(
-                    text = errorMessage!!,
-                    color = RedAccent,
-                    textAlign = TextAlign.Center,
-                )
-
-                lastStopOutcome != null -> StopOutcomeText(lastStopOutcome!!)
+            if (isStreaming) {
+                Row(
+                    modifier = Modifier.padding(bottom = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ControlButton(
+                        icon = if (isAudioMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                        description = if (isAudioMuted) "Unmute audio" else "Mute audio",
+                        off = isAudioMuted,
+                        onClick = { service.setAudioPaused(!isAudioMuted) },
+                    )
+                    ControlButton(
+                        icon = if (isVideoBlanked) Icons.Filled.VideocamOff else Icons.Filled.Videocam,
+                        description = if (isVideoBlanked) "Resume video" else "Pause video",
+                        off = isVideoBlanked,
+                        onClick = { service.setVideoPaused(!isVideoBlanked) },
+                    )
+                    ControlButton(
+                        icon = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                        description = if (isPaused) "Resume audio and video" else "Pause audio and video",
+                        off = false,
+                        onClick = {
+                            service.setAudioPaused(!isPaused)
+                            service.setVideoPaused(!isPaused)
+                        },
+                    )
+                    FloatingActionButton(onClick = { stopStreaming() }, containerColor = RedAccent) {
+                        Icon(Icons.Filled.Stop, contentDescription = "Stop streaming", tint = Color.White)
+                    }
+                }
             }
         }
+    }
+}
+
+/** A session control: purple while what it controls is live, gray while it's paused. */
+@Composable
+private fun ControlButton(icon: ImageVector, description: String, off: Boolean, onClick: () -> Unit) {
+    FloatingActionButton(onClick = onClick, containerColor = if (off) Color.DarkGray else DeepPurple) {
+        Icon(icon, contentDescription = description, tint = Color.White)
+    }
+}
+
+/** "REC", or "PAUSED" once both audio and video are paused. */
+@Composable
+private fun StatusBadge(paused: Boolean, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .background(
+                color = if (paused) Color.Black.copy(alpha = 0.7f) else Red900.copy(alpha = 0.8f),
+                shape = RoundedCornerShape(20.dp),
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (paused) Icons.Filled.Pause else Icons.Filled.FiberManualRecord,
+            contentDescription = null,
+            tint = if (paused) Color.White else RedAccent,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = if (paused) "PAUSED" else "REC",
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+        )
     }
 }
 
