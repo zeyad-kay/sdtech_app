@@ -30,7 +30,6 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -67,7 +66,7 @@ import com.example.sdtech_android_native.ui.theme.RedAccent
  * Recording is started and stopped from the Streaming tab; while a session is
  * active, this tab can "pause" it — the camera keeps recording but black
  * frames are uploaded in its place (see [AppSessionService.setVideoPaused]),
- * while the preview stays live. Without a session there's nothing to
+ * and shown in the preview. Without a session there's nothing to
  * control, so no button is shown.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -112,11 +111,7 @@ fun VideoCaptureScreen(service: AppSessionService, textureView: TextureView) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(title = { Text("Live Video Capture") })
-        },
-    ) { paddingValues ->
+    Scaffold { paddingValues ->
         Column(
             modifier = Modifier
                 .padding(paddingValues)

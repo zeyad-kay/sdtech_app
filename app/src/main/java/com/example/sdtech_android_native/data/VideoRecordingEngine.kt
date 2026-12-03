@@ -79,7 +79,7 @@ internal const val VIDEO_RECORD_HEADER_SIZE = 8 + 1 + 4
  * it into the MP4 chunks [UploadEngine] uploads — so a dropped connection
  * just delays the upload instead of losing frames, with no in-memory frame
  * queue/cap needed. While [isBlanked], the camera keeps running but the
- * encoder gets black frames (see [CameraGlRenderer]), so the stream stays
+ * preview and encoder get black frames (see [CameraGlRenderer]), so the stream stays
  * continuous — a "pause" the server sees as black video, not a gap.
  * Nothing is kept on the phone: [finalizeRecording]
  * deletes the scratch file once the upload has finished.
@@ -208,7 +208,7 @@ class VideoRecordingEngine(private val context: Context) {
                     cameraHeight = CAPTURE_HEIGHT,
                     outputWidth = OUTPUT_WIDTH,
                     outputHeight = OUTPUT_HEIGHT,
-                    blankEncoder = { _isBlanked.value },
+                    blankOutput = { _isBlanked.value },
                 )
                 glRenderer = renderer
                 renderer.cameraSurfaceTexture.setOnFrameAvailableListener({ renderer.drawFrame() }, handler)

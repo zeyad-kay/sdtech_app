@@ -80,9 +80,9 @@ private val QUAD_TEX_COORDS = floatArrayOf(
  * would need an explicit rotation added back in — re-verify on new hardware
  * before assuming this holds everywhere.
  *
- * While [blankEncoder] returns true, the encoder gets black frames instead of
- * the camera's (at the camera's own timestamps, so the stream stays
- * continuous); the preview keeps showing the camera either way.
+ * While [blankOutput] returns true, both the preview and the encoder get
+ * black frames instead of the camera's (at the camera's own timestamps, so
+ * the stream stays continuous), so the preview shows what is uploaded.
  *
  * All methods must be called from the same single thread throughout this
  * instance's lifetime (the caller owns that thread — see
@@ -96,7 +96,7 @@ class CameraGlRenderer(
     private val cameraHeight: Int,
     private val outputWidth: Int,
     private val outputHeight: Int,
-    private val blankEncoder: () -> Boolean = { false },
+    private val blankOutput: () -> Boolean = { false },
 ) {
     private var eglDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext = EGL14.EGL_NO_CONTEXT
@@ -142,10 +142,11 @@ class CameraGlRenderer(
         cameraSurfaceTexture.getTransformMatrix(transformMatrix)
         val timestampNs = cameraSurfaceTexture.timestamp
 
-        renderTo(previewEglSurface, timestampNs)
-        if (blankEncoder()) {
+        if (blankOutput()) {
+            renderBlack(previewEglSurface, timestampNs)
             renderBlack(encoderEglSurface, timestampNs)
         } else {
+            renderTo(previewEglSurface, timestampNs)
             renderTo(encoderEglSurface, timestampNs)
         }
     }
@@ -168,7 +169,7 @@ class CameraGlRenderer(
         previewSurface.release()
     }
 
-    /** A black frame at [timestampNs]: what the encoder gets in place of the camera's while blanked. */
+    /** A black frame at [timestampNs]: what the preview and encoder get in place of the camera's while blanked. */
     private fun renderBlack(eglSurface: EGLSurface, timestampNs: Long) {
         makeCurrent(eglSurface)
         GLES20.glViewport(0, 0, outputWidth, outputHeight)
