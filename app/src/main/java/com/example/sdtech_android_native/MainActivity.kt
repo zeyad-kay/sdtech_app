@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicNone
 import androidx.compose.material.icons.filled.Videocam
@@ -55,7 +53,6 @@ import com.example.sdtech_android_native.pairing.WifiConnectionState
 import com.example.sdtech_android_native.session.AppSessionService
 import com.example.sdtech_android_native.ui.screens.AudioCaptureScreen
 import com.example.sdtech_android_native.ui.screens.QrScanScreen
-import com.example.sdtech_android_native.ui.screens.RecordingsScreen
 import com.example.sdtech_android_native.ui.screens.StreamingScreen
 import com.example.sdtech_android_native.ui.screens.VideoCaptureScreen
 import com.example.sdtech_android_native.ui.components.ConnectionStatusIndicator
@@ -231,22 +228,10 @@ fun MainNavigationScreen(
                     },
                     label = { Text("Video Capture") },
                 )
-                NavigationBarItem(
-                    selected = currentIndex == 3,
-                    onClick = { currentIndex = 3 },
-                    icon = {
-                        Icon(
-                            imageVector = if (currentIndex == 3) Icons.Filled.Folder else Icons.Filled.FolderOpen,
-                            contentDescription = null,
-                            tint = if (currentIndex == 3) DeepPurpleAccent else LocalContentColor.current,
-                        )
-                    },
-                    label = { Text("Recordings") },
-                )
             }
         },
     ) { paddingValues ->
-        // Keep all four screens composed at once (mirroring Flutter's
+        // Keep all three screens composed at once (mirroring Flutter's
         // IndexedStack) so audio/video recording keeps running when the user
         // switches tabs, only the selected one is visible/interactive.
         Box(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
@@ -273,14 +258,6 @@ fun MainNavigationScreen(
                     .zIndex(if (currentIndex == 2) 1f else 0f),
             ) {
                 VideoCaptureScreen(service = service, textureView = textureView)
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(if (currentIndex == 3) 1f else 0f)
-                    .zIndex(if (currentIndex == 3) 1f else 0f),
-            ) {
-                RecordingsScreen(service = service)
             }
 
             ConnectionStatusIndicator(

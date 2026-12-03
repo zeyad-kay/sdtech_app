@@ -34,12 +34,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.sdtech_android_native.pairing.PairingInfo
+import com.example.sdtech_android_native.pairing.ServerSession
 import com.example.sdtech_android_native.session.AppSessionService
+import com.example.sdtech_android_native.session.StopOutcome
 import com.example.sdtech_android_native.ui.theme.DeepPurple
 import com.example.sdtech_android_native.ui.theme.RedAccent
 import kotlinx.coroutines.launch
+import java.util.Locale
 
-/** Shown after pairing: a "Start Streaming" button that requests a session from the paired device, then — only once it confirms `ok: true` — kicks off local audio/video capture and the RTSP push. */
+/** Shown after pairing: a "Start Streaming" button that requests a session from the paired device, then — only once it confirms `ok: true` — kicks off local audio/video capture and the upload to the server. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureView: TextureView) {
@@ -48,19 +51,20 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
     val isAudioRecording by service.isAudioRecording.collectAsState()
     val isVideoRecording by service.isVideoRecording.collectAsState()
     val isStreaming = isAudioRecording && isVideoRecording
+    val lastStopOutcome by service.lastStopOutcome.collectAsState()
 
     var isRequestingSession by remember { mutableStateOf(false) }
     var isDraining by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     // Held between the session approval and whichever permission grant comes last.
-    var pendingStreamingUrl by remember { mutableStateOf<String?>(null) }
+    var pendingSession by remember { mutableStateOf<ServerSession?>(null) }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
             service.startAudioCapturing()
-            pendingStreamingUrl?.let { service.startRtspStream(it) }
+            pendingSession?.let { service.startUpload(it) }
         }
     }
 
@@ -68,7 +72,7 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
         ActivityResultContracts.RequestPermission(),
     ) { granted -> if (granted) textureView.surfaceTexture?.let { service.startVideoCapturing(it) } }
 
-    fun beginCapturing(streamingUrl: String) {
+    fun beginCapturing(session: ServerSession) {
         val hasAudioPermission = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO,
@@ -80,9 +84,9 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
 
         if (hasAudioPermission) {
             service.startAudioCapturing()
-            service.startRtspStream(streamingUrl)
+            service.startUpload(session)
         } else {
-            pendingStreamingUrl = streamingUrl
+            pendingSession = session
             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
 
@@ -102,7 +106,7 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
             if (result == null) {
                 errorMessage = "Could not start session — the device didn't accept the request."
             } else {
-                beginCapturing(result.streamingUrl)
+                beginCapturing(result)
             }
         }
     }
@@ -117,9 +121,14 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
                     Toast.LENGTH_LONG,
                 ).show()
             },
-            onFinished = {
+            onFinished = { outcome ->
                 isDraining = false
-                Toast.makeText(context, "Upload finished — safe to close the app.", Toast.LENGTH_LONG).show()
+                val text = if (outcome is StopOutcome.Confirmed && outcome.countsMatch) {
+                    "Upload finished — safe to close the app."
+                } else {
+                    "Session ended with a problem — see the details on screen."
+                }
+                Toast.makeText(context, text, Toast.LENGTH_LONG).show()
             },
         )
     }
@@ -170,7 +179,38 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
                     color = RedAccent,
                     textAlign = TextAlign.Center,
                 )
+
+                lastStopOutcome != null -> StopOutcomeText(lastStopOutcome!!)
             }
         }
     }
+}
+
+/** What the server said when the last session was stopped — its counts, or why it couldn't be stopped. */
+@Composable
+private fun StopOutcomeText(outcome: StopOutcome) {
+    val (text, ok) = when (outcome) {
+        is StopOutcome.Confirmed -> {
+            val held = "${formatBytes(outcome.audioReceived)} audio, ${outcome.videoReceived} video chunks"
+            if (outcome.countsMatch) {
+                "Session ${outcome.sessionId} finished — server confirmed $held." to true
+            } else {
+                "Session ${outcome.sessionId} finished, but the server holds $held; " +
+                    "this phone uploaded ${formatBytes(outcome.audioUploaded)} audio, ${outcome.videoUploaded} video chunks." to false
+            }
+        }
+        is StopOutcome.Refused ->
+            "Server refused to stop session ${outcome.sessionId} (HTTP ${outcome.status}): ${outcome.message}" to false
+        is StopOutcome.Unreachable ->
+            "Couldn't reach the server to stop session ${outcome.sessionId} after ${outcome.attempts} tries. " +
+                "Its uploads are complete; the server will end it when the next session starts." to false
+        StopOutcome.NoSession -> "Recording stopped — no server session was running." to false
+    }
+    Text(text = text, color = if (ok) DeepPurple else RedAccent, textAlign = TextAlign.Center)
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024 -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
+    else -> "$bytes B"
 }
