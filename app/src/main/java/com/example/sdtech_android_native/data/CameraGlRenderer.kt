@@ -80,6 +80,10 @@ private val QUAD_TEX_COORDS = floatArrayOf(
  * would need an explicit rotation added back in — re-verify on new hardware
  * before assuming this holds everywhere.
  *
+ * While [blankEncoder] returns true, the encoder gets black frames instead of
+ * the camera's (at the camera's own timestamps, so the stream stays
+ * continuous); the preview keeps showing the camera either way.
+ *
  * All methods must be called from the same single thread throughout this
  * instance's lifetime (the caller owns that thread — see
  * [VideoRecordingEngine]'s dedicated GL thread) since an EGL context can only
@@ -92,6 +96,7 @@ class CameraGlRenderer(
     private val cameraHeight: Int,
     private val outputWidth: Int,
     private val outputHeight: Int,
+    private val blankEncoder: () -> Boolean = { false },
 ) {
     private var eglDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext = EGL14.EGL_NO_CONTEXT
@@ -138,7 +143,11 @@ class CameraGlRenderer(
         val timestampNs = cameraSurfaceTexture.timestamp
 
         renderTo(previewEglSurface, timestampNs)
-        renderTo(encoderEglSurface, timestampNs)
+        if (blankEncoder()) {
+            renderBlack(encoderEglSurface, timestampNs)
+        } else {
+            renderTo(encoderEglSurface, timestampNs)
+        }
     }
 
     fun release() {
@@ -157,6 +166,16 @@ class CameraGlRenderer(
         previewEglSurface = EGL14.EGL_NO_SURFACE
         encoderEglSurface = EGL14.EGL_NO_SURFACE
         previewSurface.release()
+    }
+
+    /** A black frame at [timestampNs]: what the encoder gets in place of the camera's while blanked. */
+    private fun renderBlack(eglSurface: EGLSurface, timestampNs: Long) {
+        makeCurrent(eglSurface)
+        GLES20.glViewport(0, 0, outputWidth, outputHeight)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, timestampNs)
+        EGL14.eglSwapBuffers(eglDisplay, eglSurface)
     }
 
     private fun renderTo(eglSurface: EGLSurface, timestampNs: Long) {

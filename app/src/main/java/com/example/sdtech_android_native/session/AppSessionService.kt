@@ -68,10 +68,18 @@ class AppSessionService : LifecycleService() {
     private val _lastStopOutcome = MutableStateFlow<StopOutcome?>(null)
     val lastStopOutcome: StateFlow<StopOutcome?> = _lastStopOutcome.asStateFlow()
 
+    // True from startUpload until the user stops the session: what the UI's
+    // start/stop and pause/resume controls go by, rather than whether the
+    // mic and camera happen to be running.
+    private val _isSessionActive = MutableStateFlow(false)
+    val isSessionActive: StateFlow<Boolean> = _isSessionActive.asStateFlow()
+
     val isAudioRecording: StateFlow<Boolean> get() = audioEngine.isRecording
+    val isAudioMuted: StateFlow<Boolean> get() = audioEngine.isMuted
 
     val isVideoRecording: StateFlow<Boolean> get() = videoEngine.isRecording
     val isVideoStarting: StateFlow<Boolean> get() = videoEngine.isStarting
+    val isVideoBlanked: StateFlow<Boolean> get() = videoEngine.isBlanked
 
     inner class LocalBinder : Binder() {
         fun getService(): AppSessionService = this@AppSessionService
@@ -106,10 +114,26 @@ class AppSessionService : LifecycleService() {
     }
 
     fun startAudioCapturing(): Boolean = audioEngine.startCapturing()
-    fun stopAudioCapturing() = audioEngine.stopCapturing()
+
+    /**
+     * "Pauses" (or resumes) the session's audio: the mic keeps recording but
+     * silence is uploaded in its place, so the stream has no gap. Ignored
+     * without an active session.
+     */
+    fun setAudioPaused(paused: Boolean) {
+        if (_isSessionActive.value) audioEngine.setMuted(paused)
+    }
 
     fun startVideoCapturing(surfaceTexture: SurfaceTexture) = videoEngine.startCapturing(surfaceTexture)
-    fun stopVideoCapturing() = videoEngine.stopCapturing()
+
+    /**
+     * "Pauses" (or resumes) the session's video: the camera keeps recording
+     * but black frames are uploaded in its place, so the stream has no gap.
+     * Ignored without an active session.
+     */
+    fun setVideoPaused(paused: Boolean) {
+        if (_isSessionActive.value) videoEngine.setBlanked(paused)
+    }
 
     /**
      * Sends `POST /sessions` to the HTTP API on port 8000 of the paired
@@ -130,6 +154,7 @@ class AppSessionService : LifecycleService() {
     fun startUpload(session: ServerSession) {
         val pcmFile = audioEngine.currentPcmFile ?: return
         activeSession = session
+        _isSessionActive.value = true
         _lastStopOutcome.value = null
         uploadEngine.start(session, pcmFile, { videoEngine.currentVideoFile }, { videoEngine.currentVideoFormat })
     }
@@ -145,8 +170,18 @@ class AppSessionService : LifecycleService() {
      * server went, once it's safe to leave.
      */
     fun stopRecordingAndStream(onDraining: () -> Unit, onFinished: (StopOutcome) -> Unit) {
+        _isSessionActive.value = false
         videoEngine.stopCapturing()
         audioEngine.stopCapturing()
+        if (activeSession == null) {
+            // Nothing is uploading (it never started), so there's nothing to
+            // wait for: just discard the scratch files.
+            audioEngine.finalizeRecording()
+            videoEngine.finalizeRecording()
+            _lastStopOutcome.value = StopOutcome.NoSession
+            onFinished(StopOutcome.NoSession)
+            return
+        }
         onDraining()
         uploadEngine.finishAndAwaitDrain {
             lifecycleScope.launch {

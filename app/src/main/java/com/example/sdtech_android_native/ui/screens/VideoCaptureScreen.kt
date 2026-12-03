@@ -20,7 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,11 +62,23 @@ import com.example.sdtech_android_native.ui.theme.Red
 import com.example.sdtech_android_native.ui.theme.Red900
 import com.example.sdtech_android_native.ui.theme.RedAccent
 
+/**
+ * The session's video: the live camera preview while a session is recording.
+ * Recording is started and stopped from the Streaming tab; while a session is
+ * active, this tab can "pause" it — the camera keeps recording but black
+ * frames are uploaded in its place (see [AppSessionService.setVideoPaused]),
+ * while the preview stays live. Without a session there's nothing to
+ * control, so no button is shown.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoCaptureScreen(service: AppSessionService, textureView: TextureView) {
-    val isRecording by service.isVideoRecording.collectAsState()
+    val isSessionActive by service.isSessionActive.collectAsState()
+    val isCameraRunning by service.isVideoRecording.collectAsState()
+    val isBlanked by service.isVideoBlanked.collectAsState()
     val isStarting by service.isVideoStarting.collectAsState()
+    val isRecording = isSessionActive && isCameraRunning
+    val isLive = isRecording && !isBlanked
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -99,16 +112,6 @@ fun VideoCaptureScreen(service: AppSessionService, textureView: TextureView) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    fun toggleVideoCapture() {
-        if (isRecording) {
-            service.stopVideoCapturing()
-        } else if (hasCameraPermission) {
-            textureView.surfaceTexture?.let { service.startVideoCapturing(it) }
-        } else {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
     Scaffold(
         topBar = {
             TopAppBar(title = { Text("Live Video Capture") })
@@ -133,8 +136,8 @@ fun VideoCaptureScreen(service: AppSessionService, textureView: TextureView) {
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color.Black)
                         .border(
-                            width = if (isRecording) 3.dp else 1.5.dp,
-                            color = if (isRecording) Red else DeepPurple400,
+                            width = if (isLive) 3.dp else 1.5.dp,
+                            color = if (isLive) Red else DeepPurple400,
                             shape = RoundedCornerShape(16.dp),
                         ),
                 ) {
@@ -212,14 +215,14 @@ fun VideoCaptureScreen(service: AppSessionService, textureView: TextureView) {
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Text(
-                                    text = "Live Video Capture Idle",
+                                    text = "No Active Session",
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "Tap \"Start Capturing Live Video\" below to start the live camera feed.",
+                                    text = "Start a session from the Streaming tab to start the camera.",
                                     textAlign = TextAlign.Center,
                                     fontSize = 13.sp,
                                     color = Color.Gray,
@@ -234,40 +237,40 @@ fun VideoCaptureScreen(service: AppSessionService, textureView: TextureView) {
                                 .align(Alignment.TopStart)
                                 .padding(12.dp)
                                 .background(
-                                    color = Red900.copy(alpha = 0.8f),
+                                    color = if (isBlanked) Color.Black.copy(alpha = 0.7f) else Red900.copy(alpha = 0.8f),
                                     shape = RoundedCornerShape(20.dp),
                                 )
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.FiberManualRecord,
+                                imageVector = if (isBlanked) Icons.Filled.Pause else Icons.Filled.FiberManualRecord,
                                 contentDescription = null,
-                                tint = RedAccent,
+                                tint = if (isBlanked) Color.White else RedAccent,
                                 modifier = Modifier.height(14.dp).width(14.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "REC",
+                                text = if (isBlanked) "PAUSED" else "REC",
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 13.sp,
                             )
                         }
-                    }
 
-                    FloatingActionButton(
-                        onClick = { toggleVideoCapture() },
-                        containerColor = if (isRecording) Red else DeepPurple,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 12.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (isRecording) Icons.Filled.Stop else Icons.Filled.Videocam,
-                            contentDescription = if (isRecording) "Stop" else "Start",
-                            tint = Color.White,
-                        )
+                        FloatingActionButton(
+                            onClick = { service.setVideoPaused(!isBlanked) },
+                            containerColor = if (isBlanked) DeepPurple else Red,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 12.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isBlanked) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                contentDescription = if (isBlanked) "Resume video" else "Pause video",
+                                tint = Color.White,
+                            )
+                        }
                     }
                 }
             }

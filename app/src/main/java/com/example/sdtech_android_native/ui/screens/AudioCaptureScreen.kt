@@ -1,7 +1,5 @@
 package com.example.sdtech_android_native.ui.screens
 
-import android.Manifest
-import android.content.pm.PackageManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -19,8 +17,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicNone
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -33,13 +32,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import com.example.sdtech_android_native.session.AppSessionService
 import com.example.sdtech_android_native.ui.theme.DeepPurple
 import com.example.sdtech_android_native.ui.theme.DeepPurple200
@@ -50,33 +46,21 @@ import com.example.sdtech_android_native.ui.theme.Red900
 import com.example.sdtech_android_native.ui.theme.RedAccent
 import com.example.sdtech_android_native.ui.theme.SurfaceContainerHigh
 
+/**
+ * The session's audio. Recording is started and stopped from the Streaming
+ * tab; while a session is active, this tab can "pause" it — the mic keeps
+ * recording but silence is uploaded in its place (see
+ * [AppSessionService.setAudioPaused]). Without a session there's nothing to
+ * control, so no button is shown.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioCaptureScreen(service: AppSessionService) {
-    val isRecording by service.isAudioRecording.collectAsState()
-    val context = LocalContext.current
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) service.startAudioCapturing()
-    }
-
-    fun toggleAudioCapture() {
-        if (isRecording) {
-            service.stopAudioCapturing()
-        } else {
-            val hasPermission = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (hasPermission) {
-                service.startAudioCapturing()
-            } else {
-                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        }
-    }
+    val isSessionActive by service.isSessionActive.collectAsState()
+    val isMicRunning by service.isAudioRecording.collectAsState()
+    val isMuted by service.isAudioMuted.collectAsState()
+    val isRecording = isSessionActive && isMicRunning
+    val isLive = isRecording && !isMuted
 
     Scaffold(
         topBar = {
@@ -89,12 +73,12 @@ fun AudioCaptureScreen(service: AppSessionService) {
                     .fillMaxWidth()
                     .padding(16.dp)
                     .background(
-                        color = if (isRecording) Red.copy(alpha = 0.15f) else SurfaceContainerHigh,
+                        color = if (isLive) Red.copy(alpha = 0.15f) else SurfaceContainerHigh,
                         shape = RoundedCornerShape(20.dp),
                     )
                     .border(
-                        width = if (isRecording) 2.5.dp else 1.dp,
-                        color = if (isRecording) Red else DeepPurple300,
+                        width = if (isLive) 2.5.dp else 1.dp,
+                        color = if (isLive) Red else DeepPurple300,
                         shape = RoundedCornerShape(20.dp),
                     )
                     .padding(vertical = 24.dp, horizontal = 16.dp),
@@ -108,29 +92,37 @@ fun AudioCaptureScreen(service: AppSessionService) {
                             modifier = Modifier
                                 .size(90.dp)
                                 .background(
-                                    color = if (isRecording) Red900.copy(alpha = 0.4f) else DeepPurple900.copy(alpha = 0.3f),
+                                    color = if (isLive) Red900.copy(alpha = 0.4f) else DeepPurple900.copy(alpha = 0.3f),
                                     shape = CircleShape,
                                 ),
                         )
                         Icon(
-                            imageVector = if (isRecording) Icons.Filled.Mic else Icons.Filled.MicNone,
+                            imageVector = when {
+                                isLive -> Icons.Filled.Mic
+                                isRecording -> Icons.Filled.MicOff
+                                else -> Icons.Filled.MicNone
+                            },
                             contentDescription = null,
                             modifier = Modifier.size(48.dp),
-                            tint = if (isRecording) RedAccent else DeepPurple200,
+                            tint = if (isLive) RedAccent else DeepPurple200,
                         )
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Text(
-                        text = if (isRecording) "Capturing Audio Live" else "Audio Capture Ready",
+                        text = when {
+                            isLive -> "Capturing Audio Live"
+                            isRecording -> "Audio Paused"
+                            else -> "No Active Session"
+                        },
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                     )
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    if (isRecording) {
+                    if (isLive) {
                         Row(
                             modifier = Modifier
                                 .background(
@@ -154,25 +146,28 @@ fun AudioCaptureScreen(service: AppSessionService) {
                                 fontSize = 13.sp,
                             )
                         }
-                    } else {
+                    } else if (!isRecording) {
                         Text(
-                            text = "Press the play button to start recording",
+                            text = "Start a session from the Streaming tab to record audio.",
                             color = Color.Gray,
                             fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(20.dp))
+                    if (isRecording) {
+                        Spacer(modifier = Modifier.height(20.dp))
 
-                    FloatingActionButton(
-                        onClick = { toggleAudioCapture() },
-                        containerColor = if (isRecording) Red else DeepPurple,
-                    ) {
-                        Icon(
-                            imageVector = if (isRecording) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                            contentDescription = if (isRecording) "Stop" else "Start",
-                            tint = Color.White,
-                        )
+                        FloatingActionButton(
+                            onClick = { service.setAudioPaused(!isMuted) },
+                            containerColor = if (isMuted) DeepPurple else Red,
+                        ) {
+                            Icon(
+                                imageVector = if (isMuted) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                contentDescription = if (isMuted) "Resume audio" else "Pause audio",
+                                tint = Color.White,
+                            )
+                        }
                     }
                 }
             }

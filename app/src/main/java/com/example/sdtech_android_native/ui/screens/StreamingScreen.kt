@@ -8,14 +8,21 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -40,18 +47,22 @@ import com.example.sdtech_android_native.session.StopOutcome
 import com.example.sdtech_android_native.ui.theme.DeepPurple
 import com.example.sdtech_android_native.ui.theme.RedAccent
 import kotlinx.coroutines.launch
-import java.util.Locale
 
-/** Shown after pairing: a "Start Streaming" button that requests a session from the paired device, then — only once it confirms `ok: true` — kicks off local audio/video capture and the upload to the server. */
+/** Shown after pairing: a play button that requests a session from the paired device, then — only once it confirms `ok: true` — kicks off local audio/video capture and the upload to the server. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureView: TextureView) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isAudioRecording by service.isAudioRecording.collectAsState()
-    val isVideoRecording by service.isVideoRecording.collectAsState()
-    val isStreaming = isAudioRecording && isVideoRecording
+    // A session, not just the mic and camera running: only a session has an
+    // upload for "Stop" to wait on.
+    val isStreaming by service.isSessionActive.collectAsState()
     val lastStopOutcome by service.lastStopOutcome.collectAsState()
+    val isAudioMuted by service.isAudioMuted.collectAsState()
+    val isVideoBlanked by service.isVideoBlanked.collectAsState()
+    // Paused here means both are; pressing pause while only one is (paused
+    // from its own tab) pauses the other too.
+    val isPaused = isAudioMuted && isVideoBlanked
 
     var isRequestingSession by remember { mutableStateOf(false) }
     var isDraining by remember { mutableStateOf(false) }
@@ -133,8 +144,9 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
         )
     }
 
-    fun toggleStreaming() {
-        if (isStreaming) stopStreaming() else startStreaming()
+    fun setPaused(paused: Boolean) {
+        service.setAudioPaused(paused)
+        service.setVideoPaused(paused)
     }
 
     Scaffold(
@@ -145,17 +157,47 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Button(
-                onClick = { toggleStreaming() },
-                enabled = !isRequestingSession && !isDraining,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isStreaming) RedAccent else DeepPurple,
-                ),
-            ) {
-                if (isRequestingSession) {
-                    CircularProgressIndicator(modifier = Modifier.height(18.dp), color = Color.White, strokeWidth = 2.dp)
-                } else {
-                    Text(if (isDraining) "Finishing..." else if (isStreaming) "Stop Streaming" else "Start Streaming")
+            when {
+                isRequestingSession || isDraining -> FloatingActionButton(
+                    onClick = {},
+                    containerColor = DeepPurple,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
+                }
+
+                isStreaming -> Row(horizontalArrangement = Arrangement.Center) {
+                    FloatingActionButton(
+                        onClick = { setPaused(!isPaused) },
+                        containerColor = DeepPurple,
+                    ) {
+                        Icon(
+                            imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                            contentDescription = if (isPaused) "Resume audio and video" else "Pause audio and video",
+                            tint = Color.White,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(24.dp))
+                    FloatingActionButton(
+                        onClick = { stopStreaming() },
+                        containerColor = RedAccent,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Stop,
+                            contentDescription = "Stop streaming",
+                            tint = Color.White,
+                        )
+                    }
+                }
+
+                else -> FloatingActionButton(
+                    onClick = { startStreaming() },
+                    containerColor = DeepPurple,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Start streaming",
+                        tint = Color.White,
+                    )
                 }
             }
 
@@ -169,7 +211,7 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
                 )
 
                 isStreaming -> Text(
-                    text = "Audio and video capture started.",
+                    text = if (isPaused) "Audio and video paused." else "Streaming audio and video.",
                     color = DeepPurple,
                     textAlign = TextAlign.Center,
                 )
@@ -186,31 +228,20 @@ fun StreamingScreen(pairing: PairingInfo, service: AppSessionService, textureVie
     }
 }
 
-/** What the server said when the last session was stopped — its counts, or why it couldn't be stopped. */
+/** Shown only when the last session didn't end cleanly: why. Nothing is shown when the server confirmed everything. */
 @Composable
 private fun StopOutcomeText(outcome: StopOutcome) {
-    val (text, ok) = when (outcome) {
+    val text = when (outcome) {
         is StopOutcome.Confirmed -> {
-            val held = "${formatBytes(outcome.audioReceived)} audio, ${outcome.videoReceived} video chunks"
-            if (outcome.countsMatch) {
-                "Session ${outcome.sessionId} finished — server confirmed $held." to true
-            } else {
-                "Session ${outcome.sessionId} finished, but the server holds $held; " +
-                    "this phone uploaded ${formatBytes(outcome.audioUploaded)} audio, ${outcome.videoUploaded} video chunks." to false
-            }
+            if (outcome.countsMatch) return
+            "The session ended, but the server didn't receive everything this phone uploaded."
         }
         is StopOutcome.Refused ->
-            "Server refused to stop session ${outcome.sessionId} (HTTP ${outcome.status}): ${outcome.message}" to false
+            "Server refused to stop session ${outcome.sessionId} (HTTP ${outcome.status}): ${outcome.message}"
         is StopOutcome.Unreachable ->
             "Couldn't reach the server to stop session ${outcome.sessionId} after ${outcome.attempts} tries. " +
-                "Its uploads are complete; the server will end it when the next session starts." to false
-        StopOutcome.NoSession -> "Recording stopped — no server session was running." to false
+                "Its uploads are complete; the server will end it when the next session starts."
+        StopOutcome.NoSession -> "Recording stopped — no server session was running."
     }
-    Text(text = text, color = if (ok) DeepPurple else RedAccent, textAlign = TextAlign.Center)
-}
-
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
-    bytes >= 1024 -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
-    else -> "$bytes B"
+    Text(text = text, color = RedAccent, textAlign = TextAlign.Center)
 }

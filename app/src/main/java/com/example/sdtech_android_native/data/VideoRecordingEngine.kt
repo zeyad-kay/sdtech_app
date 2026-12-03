@@ -78,7 +78,10 @@ internal const val VIDEO_RECORD_HEADER_SIZE = 8 + 1 + 4
  * [VIDEO_RECORD_HEADER_SIZE]) that [Mp4Chunker] tails byte-by-byte, cutting
  * it into the MP4 chunks [UploadEngine] uploads — so a dropped connection
  * just delays the upload instead of losing frames, with no in-memory frame
- * queue/cap needed. Nothing is kept on the phone: [finalizeRecording]
+ * queue/cap needed. While [isBlanked], the camera keeps running but the
+ * encoder gets black frames (see [CameraGlRenderer]), so the stream stays
+ * continuous — a "pause" the server sees as black video, not a gap.
+ * Nothing is kept on the phone: [finalizeRecording]
  * deletes the scratch file once the upload has finished.
  */
 class VideoRecordingEngine(private val context: Context) {
@@ -88,6 +91,9 @@ class VideoRecordingEngine(private val context: Context) {
 
     private val _isStarting = MutableStateFlow(false)
     val isStarting: StateFlow<Boolean> = _isStarting.asStateFlow()
+
+    private val _isBlanked = MutableStateFlow(false)
+    val isBlanked: StateFlow<Boolean> = _isBlanked.asStateFlow()
 
     /** The current session's raw video scratch file — see the class kdoc. Null until [startCapturing] creates it. */
     var currentVideoFile: File? = null
@@ -138,6 +144,7 @@ class VideoRecordingEngine(private val context: Context) {
             encoder.start()
 
             currentVideoFormat = null
+            _isBlanked.value = false
             val scratchFile = generateVideoScratchFile()
             currentVideoFile = scratchFile
 
@@ -201,6 +208,7 @@ class VideoRecordingEngine(private val context: Context) {
                     cameraHeight = CAPTURE_HEIGHT,
                     outputWidth = OUTPUT_WIDTH,
                     outputHeight = OUTPUT_HEIGHT,
+                    blankEncoder = { _isBlanked.value },
                 )
                 glRenderer = renderer
                 renderer.cameraSurfaceTexture.setOnFrameAvailableListener({ renderer.drawFrame() }, handler)
@@ -275,6 +283,12 @@ class VideoRecordingEngine(private val context: Context) {
 
         _isRecording.value = false
         _isStarting.value = false
+        _isBlanked.value = false
+    }
+
+    /** Sends black frames in place of the camera's while [blanked], without stopping it. */
+    fun setBlanked(blanked: Boolean) {
+        _isBlanked.value = blanked
     }
 
     /**

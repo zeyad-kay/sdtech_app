@@ -26,6 +26,10 @@ private const val AUDIO_ENCODING = AudioFormat.ENCODING_PCM_16BIT
  * Captures audio continuously to a single raw-PCM scratch file for the whole
  * recording session (one [AudioRecord] stream, running uninterrupted from
  * start to stop), for [AdtsAacEncoder] to encode for upload as it grows.
+ * While [isMuted], the microphone keeps running but silence is written in
+ * place of what it hears, so the stream stays continuous and in step with
+ * the video (a "pause" the server sees as silence, not a gap).
+ *
  * Nothing is kept on the phone: [stopCapturing] only stops the microphone,
  * since [UploadEngine] may still be encoding and uploading the backlog, and
  * [finalizeRecording] deletes the scratch file once it has finished.
@@ -39,6 +43,9 @@ class AudioRecordingEngine(private val context: Context) {
 
     private val _isRecording = MutableStateFlow(false)
     val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
+
+    private val _isMuted = MutableStateFlow(false)
+    val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
 
     /** The current session's raw-PCM scratch file, set for the lifetime of one recording, for [AdtsAacEncoder] to tail. */
     var currentPcmFile: File? = null
@@ -74,6 +81,7 @@ class AudioRecordingEngine(private val context: Context) {
         val pcmFile = File(context.filesDir, "audio_scratch_$timestamp.pcm")
 
         currentPcmFile = pcmFile
+        _isMuted.value = false
         shouldRecord.set(true)
         audioRecord.startRecording()
 
@@ -85,12 +93,18 @@ class AudioRecordingEngine(private val context: Context) {
         return true
     }
 
+    /** Writes silence in place of what the microphone hears while [muted], without stopping it. */
+    fun setMuted(muted: Boolean) {
+        _isMuted.value = muted
+    }
+
     /** Stops the microphone. The scratch file stays on disk — call [finalizeRecording] once nothing else needs to read it. */
     fun stopCapturing() {
         shouldRecord.set(false)
         captureThread?.join(2_000)
         captureThread = null
         _isRecording.value = false
+        _isMuted.value = false
     }
 
     /** Deletes the scratch file. Call once recording has stopped and [UploadEngine] has finished with it. */
@@ -112,6 +126,8 @@ class AudioRecordingEngine(private val context: Context) {
                         if (read < 0) Log.e(TAG, "AudioRecord.read error code: $read")
                         continue
                     }
+                    // Still read while muted, so the stream keeps real time; just write zeros.
+                    if (_isMuted.value) readBuffer.fill(0, 0, read)
                     out.write(readBuffer, 0, read)
                 }
             }
