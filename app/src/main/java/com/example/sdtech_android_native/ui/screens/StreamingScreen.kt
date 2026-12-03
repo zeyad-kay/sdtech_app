@@ -2,6 +2,11 @@ package com.example.sdtech_android_native.ui.screens
 
 import android.view.TextureView
 import android.widget.Toast
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.semantics.onClick
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -41,7 +46,6 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,7 +83,8 @@ import com.example.sdtech_android_native.ui.theme.Red900
 import com.example.sdtech_android_native.ui.theme.RedAccent
 import kotlinx.coroutines.launch
 
-private const val STOP_HOLD_MS = 1000
+private const val STOP_HOLD_MS = 3000L
+private const val RING_DELAY_MS = 300L
 
 /**
  * The app's one screen after pairing. Idle, it shows a play button that asks
@@ -195,7 +200,7 @@ fun StreamingScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(32.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ToggleIcon(
@@ -204,19 +209,14 @@ fun StreamingScreen(
                     off = isAudioMuted,
                     onClick = { service.setAudioPaused(!isAudioMuted) },
                 )
-                CircleButton(
-                    onClick = {
+                PauseStopButton(
+                    paused = isPaused,
+                    onTogglePause = {
                         service.setAudioPaused(!isPaused)
                         service.setVideoPaused(!isPaused)
                     },
-                ) {
-                    Icon(
-                        imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                        contentDescription = if (isPaused) "Resume audio and video" else "Pause audio and video",
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
+                    onStop = { stopStreaming() },
+                )
                 ToggleIcon(
                     icon = if (isVideoBlanked) Icons.Filled.VideocamOff else Icons.Filled.Videocam,
                     description = if (isVideoBlanked) "Resume video" else "Pause video",
@@ -224,16 +224,6 @@ fun StreamingScreen(
                     onClick = { service.setVideoPaused(!isVideoBlanked) },
                 )
             }
-
-            // Stop sits on its own, away from pause, and needs a hold — it
-            // ends the server session, which can't be undone.
-            HoldToStopButton(
-                onStop = { stopStreaming() },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 16.dp, bottom = 24.dp),
-            )
         } else {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -303,56 +293,87 @@ fun StreamingScreen(
 }
 
 /**
- * The stop button: it only fires after being held for [STOP_HOLD_MS], with a
- * ring filling around it meanwhile, so a stray tap can't end the session. A
- * tap or an early release shows a "Hold to stop" hint instead.
+ * Pause and stop in one button. A tap pauses or resumes audio and video.
+ * Holding it for [STOP_HOLD_MS] stops the session — it can't be undone, so it
+ * takes a deliberate hold: after [RING_DELAY_MS] a red ring starts filling
+ * and a "Hold to stop" label appears, and letting go before the ring is full
+ * cancels without pausing. The delay keeps ordinary taps from flashing the
+ * ring.
  */
 @Composable
-private fun HoldToStopButton(onStop: () -> Unit, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
+private fun PauseStopButton(paused: Boolean, onTogglePause: () -> Unit, onStop: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
+    var isHolding by remember { mutableStateOf(false) }
+    val currentOnTogglePause by rememberUpdatedState(onTogglePause)
     val currentOnStop by rememberUpdatedState(onStop)
 
-    Box(
-        modifier = modifier
-            .size(56.dp)
-            .clip(CircleShape)
-            .background(RedAccent)
-            .semantics {
-                contentDescription = "Stop streaming"
-                onLongClick(label = "Stop streaming") { currentOnStop(); true }
-            }
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = {
-                        val hold = scope.launch {
-                            progress.animateTo(1f, tween(STOP_HOLD_MS, easing = LinearEasing))
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            currentOnStop()
-                        }
-                        tryAwaitRelease()
-                        if (hold.isActive) {
+    Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.45f))
+                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                .semantics {
+                    contentDescription = if (paused) "Resume audio and video" else "Pause audio and video"
+                    onClick { currentOnTogglePause(); true }
+                    onLongClick(label = "Stop streaming") { currentOnStop(); true }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onPress = {
+                            val hold = scope.launch {
+                                delay(RING_DELAY_MS)
+                                isHolding = true
+                                progress.animateTo(
+                                    1f,
+                                    tween((STOP_HOLD_MS - RING_DELAY_MS).toInt(), easing = LinearEasing),
+                                )
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                currentOnStop()
+                            }
+                            val released = tryAwaitRelease()
+                            val wasTap = !isHolding && hold.isActive
                             hold.cancel()
-                            Toast.makeText(context, "Hold to stop", Toast.LENGTH_SHORT).show()
+                            isHolding = false
+                            if (wasTap && released) currentOnTogglePause()
                             scope.launch { progress.animateTo(0f, tween(150)) }
-                        } else {
-                            progress.snapTo(0f)
-                        }
-                    },
-                )
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        CircularProgressIndicator(
-            progress = { progress.value },
-            modifier = Modifier.size(50.dp),
-            color = Color.White,
-            strokeWidth = 3.dp,
-            trackColor = Color.Transparent,
-        )
-        Icon(Icons.Filled.Stop, contentDescription = null, tint = Color.White)
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(
+                progress = { progress.value },
+                modifier = Modifier.size(50.dp),
+                color = RedAccent,
+                strokeWidth = 3.dp,
+                trackColor = Color.Transparent,
+            )
+            Icon(
+                imageVector = if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(28.dp),
+            )
+        }
+
+        if (isHolding) {
+            Text(
+                text = "Hold to stop",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .wrapContentSize(unbounded = true)
+                    .offset(y = (-48).dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
     }
 }
 
