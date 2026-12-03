@@ -14,7 +14,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,7 +45,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +66,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -72,7 +75,6 @@ import com.example.sdtech_android_native.pairing.WifiConnectionState
 import com.example.sdtech_android_native.ui.components.ConnectionStatusIndicator
 import com.example.sdtech_android_native.session.AppSessionService
 import com.example.sdtech_android_native.session.StopOutcome
-import com.example.sdtech_android_native.ui.theme.DeepPurple
 import com.example.sdtech_android_native.ui.theme.Red900
 import com.example.sdtech_android_native.ui.theme.RedAccent
 import kotlinx.coroutines.launch
@@ -184,7 +186,7 @@ fun StreamingScreen(
 
         if (isStreaming) {
             if (isCameraStarting) {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center), color = Color.White)
             }
 
 
@@ -202,17 +204,17 @@ fun StreamingScreen(
                     off = isAudioMuted,
                     onClick = { service.setAudioPaused(!isAudioMuted) },
                 )
-                FloatingActionButton(
+                CircleButton(
                     onClick = {
                         service.setAudioPaused(!isPaused)
                         service.setVideoPaused(!isPaused)
                     },
-                    containerColor = DeepPurple,
                 ) {
                     Icon(
                         imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                         contentDescription = if (isPaused) "Resume audio and video" else "Pause audio and video",
                         tint = Color.White,
+                        modifier = Modifier.size(28.dp),
                     )
                 }
                 ToggleIcon(
@@ -240,17 +242,24 @@ fun StreamingScreen(
                     .safeDrawingPadding()
                     .padding(24.dp),
             ) {
-                if (isRequestingSession || isDraining) {
-                    FloatingActionButton(onClick = {}, containerColor = DeepPurple) {
+                CircleButton(
+                    onClick = { startStreaming() },
+                    enabled = !isRequestingSession && !isDraining,
+                    size = 72.dp,
+                ) {
+                    if (isRequestingSession || isDraining) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(28.dp),
                             color = Color.White,
                             strokeWidth = 2.dp,
                         )
-                    }
-                } else {
-                    FloatingActionButton(onClick = { startStreaming() }, containerColor = DeepPurple) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "Start streaming", tint = Color.White)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "Start streaming",
+                            tint = Color.White,
+                            modifier = Modifier.size(36.dp),
+                        )
                     }
                 }
 
@@ -259,7 +268,7 @@ fun StreamingScreen(
                 when {
                     isDraining -> Text(
                         text = "Finishing upload to the server — don't close the app.",
-                        color = DeepPurple,
+                        color = Color.White.copy(alpha = 0.8f),
                         textAlign = TextAlign.Center,
                     )
 
@@ -309,7 +318,7 @@ private fun HoldToStopButton(onStop: () -> Unit, modifier: Modifier = Modifier) 
     Box(
         modifier = modifier
             .size(56.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(CircleShape)
             .background(RedAccent)
             .semantics {
                 contentDescription = "Stop streaming"
@@ -338,12 +347,36 @@ private fun HoldToStopButton(onStop: () -> Unit, modifier: Modifier = Modifier) 
     ) {
         CircularProgressIndicator(
             progress = { progress.value },
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(50.dp),
             color = Color.White,
             strokeWidth = 3.dp,
             trackColor = Color.Transparent,
         )
         Icon(Icons.Filled.Stop, contentDescription = null, tint = Color.White)
+    }
+}
+
+/**
+ * A round, translucent dark button with a white icon: it reads over both the
+ * video and the app's dark background, in the same white-on-dark style as the
+ * other overlay icons.
+ */
+@Composable
+private fun CircleButton(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    size: Dp = 56.dp,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = Color.Black.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+        modifier = Modifier.size(size),
+    ) {
+        Box(contentAlignment = Alignment.Center) { content() }
     }
 }
 

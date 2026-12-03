@@ -15,22 +15,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -53,10 +48,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.sdtech_android_native.pairing.PairingInfo
 import com.example.sdtech_android_native.pairing.QrCodeAnalyzer
 import com.example.sdtech_android_native.pairing.WifiConnectionState
-import com.example.sdtech_android_native.ui.theme.DeepPurple
-import com.example.sdtech_android_native.ui.theme.DeepPurple200
-import com.example.sdtech_android_native.ui.theme.DeepPurple400
-import com.example.sdtech_android_native.ui.theme.Red
+import com.example.sdtech_android_native.ui.components.ConnectionStatusIndicator
 import com.example.sdtech_android_native.ui.theme.RedAccent
 import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
@@ -77,7 +69,6 @@ private sealed interface PairingStatus {
  * screen) — see [WifiConnectionState] — so it survives this screen being
  * backgrounded/torn down.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QrScanScreen(
     connectionState: WifiConnectionState,
@@ -139,7 +130,7 @@ fun QrScanScreen(
     }
 
     // This screen is swapped out for good once pairing succeeds (see
-    // MainActivity.onPaired) — without explicitly unbinding here, CameraX
+    // MainActivity.onPaired) — without explicitly unbinding then, CameraX
     // keeps thinking it owns the back camera. When VideoRecordingEngine later
     // opens that same camera via the raw Camera2 API, the camera service
     // force-closes CameraX's lingering session out from under it; CameraX
@@ -147,25 +138,32 @@ fun QrScanScreen(
     // longer has, and its QR ImageAnalysis spins forever waiting on frames
     // that never arrive. That churn on the single physical camera is what
     // was keeping the live video preview from ever receiving frames.
+    //
+    // Only this screen's own use cases are unbound, not unbindAll(): if the
+    // Activity is recreated (e.g. a configuration change right at launch),
+    // the old screen is disposed *after* the new one has bound the camera,
+    // and unbindAll() there would close the new screen's camera, leaving its
+    // preview black. Unbinding the last use cases still closes the camera.
+    val preview = remember {
+        Preview.Builder().build().apply { setSurfaceProvider(previewView.surfaceProvider) }
+    }
+    val imageAnalysis = remember {
+        ImageAnalysis.Builder()
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+            .apply { setAnalyzer(analyzerExecutor, analyzer) }
+    }
     DisposableEffect(Unit) {
         onDispose {
+            ProcessCameraProvider.getInstance(context).get().unbind(preview, imageAnalysis)
             analyzerExecutor.shutdown()
-            ProcessCameraProvider.getInstance(context).get().unbindAll()
         }
     }
 
     LaunchedEffect(hasCameraPermission) {
         if (!hasCameraPermission) return@LaunchedEffect
         val cameraProvider = ProcessCameraProvider.getInstance(context).get()
-        val preview = Preview.Builder().build().apply {
-            setSurfaceProvider(previewView.surfaceProvider)
-        }
-        val imageAnalysis = ImageAnalysis.Builder()
-            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-            .build()
-            .apply { setAnalyzer(analyzerExecutor, analyzer) }
-
-        cameraProvider.unbindAll()
+        cameraProvider.unbind(preview, imageAnalysis)
         cameraProvider.bindToLifecycle(
             lifecycleOwner,
             CameraSelector.DEFAULT_BACK_CAMERA,
@@ -174,120 +172,109 @@ fun QrScanScreen(
         )
     }
 
-    Scaffold(
-        topBar = { TopAppBar(title = { Text("Pair Device") }) },
-    ) { paddingValues ->
-        Column(
-            modifier = Modifier.padding(paddingValues).fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
+    // Same look as the streaming screen: the camera fills the screen and
+    // everything else is white-on-dark overlaid on it.
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        if (hasCameraPermission) {
+            AndroidView(modifier = Modifier.fillMaxSize(), factory = { previewView })
+        }
+
+        Text(
+            text = "Pair Device",
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 16.sp,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 12.dp)
+                .overlayPill(),
+        )
+
+        if (hasCameraPermission) {
+            // Where to hold the QR code; turns red when a scan or connection fails.
             Box(
                 modifier = Modifier
-                    .aspectRatio(1f)
-                    .fillMaxSize()
-                    .padding(24.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black)
+                    .align(Alignment.Center)
+                    .size(260.dp)
                     .border(
-                        width = if (status is PairingStatus.Error) 3.dp else 1.5.dp,
-                        color = if (status is PairingStatus.Error) Red else DeepPurple400,
-                        shape = RoundedCornerShape(16.dp),
+                        width = 2.dp,
+                        color = if (status is PairingStatus.Error) RedAccent else Color.White.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(24.dp),
                     ),
+            )
+        }
+
+        when {
+            !hasCameraPermission -> Column(
+                modifier = Modifier.align(Alignment.Center).padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (hasCameraPermission) {
-                    AndroidView(modifier = Modifier.fillMaxSize(), factory = { previewView })
-                }
-
-                when {
-                    !hasCameraPermission -> {
-                        Column(
-                            modifier = Modifier.fillMaxSize().padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            androidx.compose.material3.Icon(
-                                imageVector = Icons.Filled.CameraAlt,
-                                contentDescription = null,
-                                tint = RedAccent,
-                                modifier = Modifier.height(48.dp).width(48.dp),
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Camera permission is required to scan the pairing QR code.",
-                                textAlign = TextAlign.Center,
-                                color = Color.White,
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                                Text("Grant Permission")
-                            }
-                        }
-                    }
-
-                    status is PairingStatus.Connecting -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.6f)),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            CircularProgressIndicator(color = Color.White)
-                            Spacer(modifier = Modifier.height(12.dp))
-                            androidx.compose.material3.Icon(
-                                imageVector = Icons.Filled.Wifi,
-                                contentDescription = null,
-                                tint = DeepPurple200,
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("Connecting to WiFi network...", color = Color.White)
-                        }
-                    }
-
-                    status is PairingStatus.Error -> {
-                        val message = (status as PairingStatus.Error).message
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.6f))
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Text(
-                                text = message,
-                                textAlign = TextAlign.Center,
-                                color = RedAccent,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("Retrying...", color = Color.Gray, fontSize = 12.sp)
-                        }
-                    }
-
-                    else -> {
-                        Column(
-                            modifier = Modifier.align(Alignment.TopCenter).padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            androidx.compose.material3.Icon(
-                                imageVector = Icons.Filled.QrCodeScanner,
-                                contentDescription = null,
-                                tint = DeepPurple,
-                            )
-                        }
-                    }
+                Icon(
+                    imageVector = Icons.Filled.CameraAlt,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(48.dp),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Camera permission is required to scan the pairing QR code.",
+                    textAlign = TextAlign.Center,
+                    color = Color.White,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                    Text("Grant Permission")
                 }
             }
 
-            Text(
-                text = "Scan the QR code provided with your device to pair it and connect to its network.",
-                textAlign = TextAlign.Center,
-                color = Color.Gray,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 32.dp),
-            )
+            status is PairingStatus.Connecting -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.6f)),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                ConnectionStatusIndicator(
+                    state = WifiConnectionState.Connecting,
+                    modifier = Modifier.size(48.dp),
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = scannedInfo?.let { "Connecting to \"${it.ssid}\"..." } ?: "Connecting...",
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            else -> {
+                val error = status as? PairingStatus.Error
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(start = 32.dp, end = 32.dp, bottom = 48.dp)
+                        .overlayPill(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = error?.message
+                            ?: "Scan the QR code provided with your device to pair it and connect to its network.",
+                        textAlign = TextAlign.Center,
+                        color = if (error != null) RedAccent else Color.White,
+                        fontWeight = if (error != null) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 13.sp,
+                    )
+                    if (error != null) {
+                        Text("Retrying...", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                    }
+                }
+            }
         }
     }
 }
+
+/** A translucent dark pill behind overlay text, so it reads over the camera. */
+private fun Modifier.overlayPill(): Modifier = this
+    .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+    .padding(horizontal = 14.dp, vertical = 8.dp)
