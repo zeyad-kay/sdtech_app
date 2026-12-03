@@ -12,9 +12,7 @@ activityCompose = "1.9.3"
 lifecycle = "2.8.7"
 camerax = "1.4.1"
 coroutines = "1.9.0"
-litert = "2.2.0"
 mlkitBarcodeScanning = "17.3.0"
-rootencoder = "2.8.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -45,11 +43,9 @@ androidx-camera-view = { group = "androidx.camera", name = "camera-view", versio
 
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 
-litert-api = { group = "com.google.ai.edge.litert", name = "litert-api", version.ref = "litert" }
 
 mlkit-barcode-scanning = { group = "com.google.mlkit", name = "barcode-scanning", version.ref = "mlkitBarcodeScanning" }
 
-rootencoder = { group = "com.github.pedroSG94.RootEncoder", name = "library", version.ref = "rootencoder" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

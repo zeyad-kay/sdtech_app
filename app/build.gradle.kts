@@ -31,12 +31,6 @@ android {
     buildFeatures {
         compose = true
     }
-    androidResources {
-        // The bundled Parakeet TDT .tflite must stay uncompressed in the APK so
-        // LiteRT can open it directly from the asset manager (mmap-style), rather
-        // than needing to inflate it into a temp file first.
-        noCompress += "tflite"
-    }
 }
 
 dependencies {
@@ -68,16 +62,4 @@ dependencies {
     implementation(libs.mlkit.barcode.scanning)
 
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.rootencoder)
-
-    // litert-api's JNI shim (liblitert_jni.so) loads the actual LiteRT engine
-    // (libLiteRt.so) at runtime. That .so ships in the separate "litert" AAR,
-    // but that AAR's AndroidManifest.xml declares the exact same package name
-    // as litert-api's, which this AGP version's namespace-uniqueness check
-    // rejects as a hard build error. Since "litert" contributes nothing else
-    // we need (its classes.jar is just the legacy org.tensorflow.lite
-    // Interpreter API), its two .so files are vendored directly into
-    // src/main/jniLibs instead of depending on the AAR — see README note
-    // there for how to update them.
-    implementation(libs.litert.api)
 }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The paired device's server speaks plain HTTP (no TLS) on its own hotspot
+    network, at whatever address that hotspot's gateway has, so it can't be
+    named in a domain-config ahead of time. Cleartext is allowed app-wide; the
+    app's only HTTP traffic is to that server (see pairing/ServerHttp.kt).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

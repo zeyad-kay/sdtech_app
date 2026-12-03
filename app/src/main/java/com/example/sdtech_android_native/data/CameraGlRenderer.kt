@@ -80,6 +80,10 @@ private val QUAD_TEX_COORDS = floatArrayOf(
  * would need an explicit rotation added back in — re-verify on new hardware
  * before assuming this holds everywhere.
  *
+ * While [blankOutput] returns true, both the preview and the encoder get
+ * black frames instead of the camera's (at the camera's own timestamps, so
+ * the stream stays continuous), so the preview shows what is uploaded.
+ *
  * All methods must be called from the same single thread throughout this
  * instance's lifetime (the caller owns that thread — see
  * [VideoRecordingEngine]'s dedicated GL thread) since an EGL context can only
@@ -92,6 +96,7 @@ class CameraGlRenderer(
     private val cameraHeight: Int,
     private val outputWidth: Int,
     private val outputHeight: Int,
+    private val blankOutput: () -> Boolean = { false },
 ) {
     private var eglDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext = EGL14.EGL_NO_CONTEXT
@@ -137,8 +142,13 @@ class CameraGlRenderer(
         cameraSurfaceTexture.getTransformMatrix(transformMatrix)
         val timestampNs = cameraSurfaceTexture.timestamp
 
-        renderTo(previewEglSurface, timestampNs)
-        renderTo(encoderEglSurface, timestampNs)
+        if (blankOutput()) {
+            renderBlack(previewEglSurface, timestampNs)
+            renderBlack(encoderEglSurface, timestampNs)
+        } else {
+            renderTo(previewEglSurface, timestampNs)
+            renderTo(encoderEglSurface, timestampNs)
+        }
     }
 
     fun release() {
@@ -159,9 +169,33 @@ class CameraGlRenderer(
         previewSurface.release()
     }
 
+    /**
+     * Fills [eglSurface], whatever its size. The encoder's surface is
+     * [outputWidth]x[outputHeight], but the preview's follows the TextureView:
+     * TextureView resets its buffer to the view's own size whenever the view
+     * is laid out, so drawing it at the output size would only fill a corner.
+     * The view is laid out at the same 9:16 shape, so nothing is distorted.
+     */
+    private fun setViewportToSurface(eglSurface: EGLSurface) {
+        val size = IntArray(1)
+        val width = if (EGL14.eglQuerySurface(eglDisplay, eglSurface, EGL14.EGL_WIDTH, size, 0)) size[0] else outputWidth
+        val height = if (EGL14.eglQuerySurface(eglDisplay, eglSurface, EGL14.EGL_HEIGHT, size, 0)) size[0] else outputHeight
+        GLES20.glViewport(0, 0, width, height)
+    }
+
+    /** A black frame at [timestampNs]: what the preview and encoder get in place of the camera's while blanked. */
+    private fun renderBlack(eglSurface: EGLSurface, timestampNs: Long) {
+        makeCurrent(eglSurface)
+        setViewportToSurface(eglSurface)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, timestampNs)
+        EGL14.eglSwapBuffers(eglDisplay, eglSurface)
+    }
+
     private fun renderTo(eglSurface: EGLSurface, timestampNs: Long) {
         makeCurrent(eglSurface)
-        GLES20.glViewport(0, 0, outputWidth, outputHeight)
+        setViewportToSurface(eglSurface)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
